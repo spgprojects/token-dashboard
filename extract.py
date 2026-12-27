@@ -3,9 +3,9 @@
 Token Dashboard — extractor.
 
 Reads Claude Code transcripts (~/.claude/projects/**/*.jsonl) into a SQLite event
-store, one row per assistant message, per BUILD_SPEC_v1_25Aug26.md section 4.
+store, one row per assistant message.
 
-Stdlib only, on purpose: this has to run on the big box without a setup step.
+Stdlib only, on purpose: it has to run on any machine without a setup step.
 
 Usage
   python extract.py                          ingest this machine into events.db

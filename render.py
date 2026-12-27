@@ -19,10 +19,33 @@ import json
 import math
 import os
 import sqlite3
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DB = os.path.join(HERE, "events.db")
 DEFAULT_OUT = os.path.join(HERE, "dashboard.html")
+
+NOTHING_YET = """nothing to {what} yet: no metered Claude Code messages in {db}
+
+  1. Use Claude Code at least once. It writes its history to ~/.claude/projects.
+  2. Run:  python extract.py
+  3. Run this command again.
+
+If your history is somewhere else, point at it:  python extract.py --root <folder>"""
+
+
+def has_events(db: str) -> bool:
+    """True when the store holds at least one metered, dated message. Never creates the file."""
+    if not os.path.exists(db):
+        return False
+    con = sqlite3.connect(db)
+    try:
+        return con.execute("SELECT 1 FROM events WHERE ts IS NOT NULL AND (unit IS NULL OR unit='tokens') "
+                           "LIMIT 1").fetchone() is not None
+    except sqlite3.OperationalError:      # no such table: the store was never built
+        return False
+    finally:
+        con.close()
 
 TOTAL = ("COALESCE(input_tokens,0)+COALESCE(output_tokens,0)"
          "+COALESCE(cache_creation_tokens,0)+COALESCE(cache_read_tokens,0)")
@@ -376,6 +399,11 @@ def render(d: dict) -> str:
     cc_start = next((a for s2, a, b, n in d["surface_span"] if s2 == "claude-code"), "?")
     only_one = len(d["by_machine"]) == 1
     act_first, act_last, act_msgs, act_convs, act_days = d["activity_span"]
+    activity_note = (
+        f"<b>Activity tier (amber on the grid):</b> the claude.ai data export covers {act_first} → {act_last}, "
+        f"{act_convs} conversations and {act_msgs:,} assistant messages over {act_days} days, but carries "
+        f"<i>no token fields</i>. Those days show as presence on the grid and are in no token sum.<br>"
+        if act_msgs else "")
     active_days = len(set(d["daily"]) | set(d["activity"]))
     elapsed = (dt.date.fromisoformat(d["last_any"]) - dt.date.fromisoformat(d["first_any"])).days + 1
     # the pre-metering era, listed as conversations
@@ -398,8 +426,8 @@ def render(d: dict) -> str:
 <div class="hero">
   <div><div class="big">{fmt(d['total'])}<small> tokens</small></div>
        <div class="kv" style="margin-top:6px">grand total, counted not inferred</div>
-       <div class="kv" style="margin-top:4px;color:#e0a040"><b>local sessions only — a floor, not a total.</b>
-       Excludes claude.ai chat, server-side Cowork (<code>cse_</code> sessions) and the Cowork VM.</div></div>
+       <div class="kv" style="margin-top:4px;color:#e0a040"><strong>local sessions only — a floor, not a total.</strong><br>
+       Excludes claude.ai chat and any session that leaves no transcript on this disk.</div></div>
   <div class="kv">new work<b>{fmt(d['newwork'])}</b>{pct(d['newwork'], total)} of total</div>
   <div class="kv">re-sent context<b>{fmt(total - d['newwork'])}</b>{pct(total-d['newwork'], total)}</div>
   <div class="kv">subagents<b>{fmt(side.get(True,0))}</b>{pct(side.get(True,0), total)}</div>
@@ -431,21 +459,12 @@ def render(d: dict) -> str:
   ({fmt(total-tagged)} untagged) — outcome comes from a <code>DONE</code> /
   <code>DEAD</code> / <code>LESSON</code> prefix on the session title.<br>
   <b>Surfaces counted:</b> {surface_lines}<br>
-  <b>Activity tier (amber on the grid):</b> the claude.ai data export covers {act_first} → {act_last}
-  — {act_convs} conversations, {act_msgs:,} assistant messages over {act_days} days — but carries
-  <i>no token fields at any nesting level</i>. Those rows are stored with <code>unit=messages</code>
-  and NULL tokens; they appear as presence on the grid and nowhere in any token sum. A fresh export
-  dropped into <code>SPG Ops\\05_AI_Library\\Claude\\</code> extends this tier automatically.<br>
-  <b>Not counted — and not countable from local disk (established 02 Sep 26, both machines):</b>
-  claude.ai web/mobile chat; <b>server-side Cowork</b> sessions (<code>claude.ai/cowork/cse_…</code>,
-  50 known on the laptop 16 Jul → 19 Aug, none with a transcript); <b>Cowork running in its VM</b>
-  (adopted on both machines by 02 Sep — the VM disks hold no transcripts, so Cowork burn after
-  that is invisible here); Codex; and all non-token work. Proof the gap is real: 22–23 Aug peaked at
-  42% of the 5-hour plan window with <i>zero</i> local tokens on either machine.
-  Claude Code transcripts only start {cc_start}; anything earlier exists in the Claude data
-  export as conversations but carries <i>no token fields at all</i>, so it is unrecoverable as
-  burn and is deliberately not estimated.
-  {"<br><b>One machine only</b> — the second machine has not been merged in yet, so this is a floor, not a total." if only_one else ""}
+  {activity_note}
+  <b>Not counted, and not countable from local disk:</b> claude.ai web and mobile chat; Cowork sessions
+  that run on a server or inside a VM, which leave no transcript here; other vendors' tools; and all
+  non-token work.
+  Claude Code transcripts on this disk start {cc_start}. Anything earlier is not estimated.
+  {"<br><b>One machine only.</b> If you use Claude Code on another machine too, merge it in (see “Two machines” in the README)." if only_one else ""}
 </div>
 
 <div class="cols">
@@ -474,10 +493,10 @@ def render(d: dict) -> str:
 
 <footer>
   Generated from <code>events.db</code> by <code>render.py</code>.
-  Attribution: project from file paths touched (never from <code>cwd</code> — 94% of records
-  report the same sandbox folder); outcome from the session-title prefix.
-  Private artifact — project and client names are present and must be scrubbed before any
-  public version.
+  Attribution: project from file paths touched (never from the working directory);
+  outcome from the session-title prefix.
+  Private: this page shows project names and session titles. To publish numbers, use
+  <code>export_public.py</code>, which writes aggregates only.
 </footer>
 </body></html>"""
 
@@ -487,6 +506,8 @@ def main():
     ap.add_argument("--db", default=DEFAULT_DB)
     ap.add_argument("--out", default=DEFAULT_OUT)
     a = ap.parse_args()
+    if not has_events(a.db):
+        sys.exit(NOTHING_YET.format(what="render", db=a.db))
     con = sqlite3.connect(a.db)
     d = gather(con)
     with open(a.out, "w", encoding="utf-8") as fh:

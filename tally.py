@@ -20,31 +20,31 @@ STALE_LOCK = 600   # seconds; a lock older than this is from a crashed run
 # Second-machine handoff. Set TOKEN_DASHBOARD_IMPORT to the drop file another machine exports
 # to (see README); when its mtime/size changes, import it before the local scan. import is
 # INSERT OR REPLACE on event_id, so re-importing the same file is harmless.
-BIGBOX_EXPORT = os.path.expanduser(os.environ.get("TOKEN_DASHBOARD_IMPORT", ""))
+IMPORT_FILE   = os.path.expanduser(os.environ.get("TOKEN_DASHBOARD_IMPORT", ""))
 IMPORT_STAMP  = os.path.join(HERE, ".tally.import")
 
 def log(msg):
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
 
-def maybe_import_bigbox():
-    if not os.path.exists(BIGBOX_EXPORT):
+def maybe_import():
+    if not os.path.exists(IMPORT_FILE):
         return
-    st = os.stat(BIGBOX_EXPORT)
+    st = os.stat(IMPORT_FILE)
     sig = f"{st.st_mtime_ns}:{st.st_size}"
     try:
         if io.open(IMPORT_STAMP, encoding="utf-8").read().strip() == sig:
             return
     except OSError:
         pass
-    r = subprocess.run([PY, os.path.join(HERE, "extract.py"), "--import", BIGBOX_EXPORT],
+    r = subprocess.run([PY, os.path.join(HERE, "extract.py"), "--import", IMPORT_FILE],
                        cwd=HERE, capture_output=True, text=True, timeout=300)
     if r.returncode == 0:
         with io.open(IMPORT_STAMP, "w", encoding="utf-8") as f:
             f.write(sig)
-        log("imported big-box export: " + (r.stdout.strip().splitlines() or [""])[-1])
+        log("imported second-machine export: " + (r.stdout.strip().splitlines() or [""])[-1])
     else:
-        log("FAIL big-box import: " + r.stderr.strip()[-800:])
+        log("FAIL second-machine import: " + r.stderr.strip()[-800:])
 
 
 def main():
@@ -63,7 +63,7 @@ def main():
         return 0
     try:
         t0 = time.time()
-        maybe_import_bigbox()
+        maybe_import()
         # claude.ai data exports (activity only, no tokens) - incremental on file mtime/size,
         # so this is a handful of stat() calls unless a new export was dropped in the folder.
         r0 = subprocess.run([PY, os.path.join(HERE, "claude_export.py")], cwd=HERE,

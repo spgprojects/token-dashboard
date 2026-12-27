@@ -1,13 +1,27 @@
 # token-dashboard
 
-Count what your AI coding sessions actually cost, attribute it to the projects you were working on,
+Count the tokens your AI coding sessions use, attribute them to the projects you were working on,
 and render one self-contained HTML page. Stdlib only. No pip install, no server, no cloud.
 
-![the public view](docs/public-view.png)
+It counts tokens, not dollars.
+
+![the dashboard, made-up data](docs/dashboard.png)
+
+*Made-up data.*
 
 Built by [Specialized Projects Group](https://www.specializedprojectsgroup.com) to run our own
-operation first. The public projection of our instance is on the
-[home page](https://www.specializedprojectsgroup.com); this repo is the pipeline behind it.
+operation first. The token numbers on our [home page](https://www.specializedprojectsgroup.com) come
+from our own copy, which uses the same counting code. Ours adds two things this repo leaves out because
+they depend on our accounts: a usage meter for Grok, and a step that publishes the numbers to the site
+after each run.
+
+## What you need
+
+- **Python 3.9 or newer.** Nothing else to install. (Run on 3.13; written for 3.9 and up but not run on the older ones.)
+- **Claude Code**, used at least once on this machine. Its history is what gets counted.
+- **Windows** for the full picture. That is where this is built and tested. On a Mac or Linux it is
+  untested, and two parts will not work: project attribution (it only recognizes Windows paths such as
+  `C:\dev\app`, so everything shows as unattributed) and finding Cowork sessions.
 
 ## Credit
 
@@ -36,12 +50,25 @@ new-work share and the attribution coverage next to it.
 ## Run
 
 ```
+git clone https://github.com/SPGProjects/token-dashboard
+cd token-dashboard
+```
+
+**1. Say which folders belong to which project.** Copy `projects.example.csv` to `projects.csv` and put
+your own folders in it. Longest prefix wins, so order does not matter. You can skip this and come back:
+the totals still count, and everything shows as unattributed.
+
+**2. Count, then render.**
+
+```
 python extract.py          # ingest new or changed transcripts (incremental, idempotent)
 python render.py           # write dashboard.html
 ```
 
-First run: copy `projects.example.csv` to `projects.csv` and put your own path prefixes in it.
-Longest prefix wins, so order does not matter.
+**3. Open `dashboard.html`** in a browser. It holds project names and session titles, so keep it private.
+
+Not sure which folders to list? `python extract.py --analyze-paths` prints the ones your sessions touched
+most.
 
 After editing `projects.csv`:
 
@@ -98,6 +125,7 @@ split by surface. No project, session, title or path ever leaves the store.
 ## Limits, stated rather than hidden
 
 - Claude Code and Cowork transcripts only. No claude.ai web, no other providers.
+- Tokens only. It does not work out what they cost.
 - Outcome coverage is partial unless you tag session titles. The dashboard states coverage on its face.
 - Media are not token-denominated and are never added to a token total.
 - Token share is not a proxy for working time. Any public use of these numbers should say so.

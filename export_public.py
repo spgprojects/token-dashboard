@@ -2,8 +2,8 @@
 """
 Token Dashboard — PUBLIC projection.
 
-Writes public.json: the numbers the website shows. A projection of the private store, never a
-second build (spec §v3). Rules it enforces:
+Writes public.json: numbers safe to put on a website. A projection of the private store, never a
+second build. Rules it enforces:
   - no project, session, purpose, outcome, title, path or machine names — aggregates only
   - token sums restricted to unit='tokens' rows; activity-only rows (claude.ai export) count as
     presence, never magnitude
@@ -14,11 +14,33 @@ second build (spec §v3). Rules it enforces:
   python export_public.py --days 120      -> longer daily series
 """
 from __future__ import annotations
-import argparse, datetime as dt, json, os, sqlite3
+import argparse, datetime as dt, json, os, sqlite3, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(HERE, "events.db")
 OUT = os.path.join(HERE, "public.json")
+
+NOTHING_YET = """nothing to {what} yet: no metered Claude Code messages in {db}
+
+  1. Use Claude Code at least once. It writes its history to ~/.claude/projects.
+  2. Run:  python extract.py
+  3. Run this command again.
+
+If your history is somewhere else, point at it:  python extract.py --root <folder>"""
+
+
+def has_events(db: str) -> bool:
+    """True when the store holds at least one metered, dated message. Never creates the file."""
+    if not os.path.exists(db):
+        return False
+    con = sqlite3.connect(db)
+    try:
+        return con.execute("SELECT 1 FROM events WHERE ts IS NOT NULL AND (unit IS NULL OR unit='tokens') "
+                           "AND COALESCE(is_sidechain,0)=0 LIMIT 1").fetchone() is not None
+    except sqlite3.OperationalError:      # no such table: the store was never built
+        return False
+    finally:
+        con.close()
 
 TOTAL = "COALESCE(input_tokens,0)+COALESCE(output_tokens,0)+COALESCE(cache_creation_tokens,0)+COALESCE(cache_read_tokens,0)"
 NEW = "COALESCE(input_tokens,0)+COALESCE(output_tokens,0)+COALESCE(cache_creation_tokens,0)"
@@ -29,6 +51,8 @@ def main():
     ap.add_argument("--db", default=DB)
     ap.add_argument("--out", default=OUT)
     a = ap.parse_args()
+    if not has_events(a.db):
+        sys.exit(NOTHING_YET.format(what="export", db=a.db))
     c = sqlite3.connect(a.db)
     tok = "unit='tokens' AND COALESCE(is_sidechain,0)=0"
 
@@ -67,7 +91,7 @@ def main():
         "SELECT DISTINCT substr(ts,1,10) d FROM events WHERE unit='messages' AND ts >= ? ORDER BY d", (since,))]
 
     pub = {
-        "_note": "Public projection of the SPG token dashboard. Aggregates only; no project or session names. "
+        "_note": "Public projection of a private token dashboard. Aggregates only; no project or session names. "
                  "Token sums are unit='tokens' rows only; media and unmetered chat are never counted as tokens.",
         "available": True,
         "as_of": (last_tok or "")[:10],
